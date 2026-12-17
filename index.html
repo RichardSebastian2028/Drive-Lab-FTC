@@ -1,0 +1,672 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Artifact Drive Lab</title>
+<meta name="claude:search" content="A 3D driver practice game for the DECODE season of FIRST Tech Challenge. Drive a mecanum robot, collect purple and green balls, launch them into your goal and return to base, with keyboard or gamepad. A solo robotics driving simulator.">
+<style>
+:root{--bg:#f4f1ea;--fg:#1d2126;--card:#fff;--line:#d5d0c4}
+@media (prefers-color-scheme:dark){:root{--bg:#14171b;--fg:#e8e6e1;--card:#1e232a;--line:#333a44}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--fg);font:14px/1.45 system-ui,sans-serif}
+main{display:flex;flex-wrap:wrap;gap:14px;justify-content:center;padding:14px}
+#view{position:relative;flex:1 1 560px;max-width:980px;height:calc(100vh - 28px);min-height:420px}canvas{width:100%;height:100%;display:block;border-radius:8px;touch-action:none;background:#0d1015}
+aside{width:300px;max-height:calc(100vh - 28px);overflow:auto;display:flex;flex-direction:column;gap:10px}
+.c{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:10px 12px}
+h1{font-size:18px;margin:0}
+.big{font:700 34px ui-monospace,monospace}
+.row{display:flex;justify-content:space-between;gap:8px}
+button,select{font:inherit;padding:6px 10px;border-radius:6px;border:1px solid var(--line);background:var(--card);color:var(--fg);cursor:pointer}
+label{display:block;margin:4px 0}
+[hidden]{display:none!important}#timer{position:absolute;top:10px;left:50%;transform:translateX(-50%);background:#000b;color:#fff;border-radius:10px;padding:4px 18px;text-align:center;pointer-events:none}#timer b{display:block;font:700 40px/1.1 ui-monospace,monospace}#timer.end b{color:#ffcf33}#timer.last b{color:#ff5a52}summary{cursor:pointer}input[type=range]{width:110px;vertical-align:middle}input:not([type]),input[inputmode]{font:inherit;padding:2px 6px;border:1px solid var(--line);border-radius:6px;background:var(--card);color:var(--fg)}
+kbd{border:1px solid var(--line);border-radius:4px;padding:0 4px;font:12px ui-monospace,monospace}
+.dot{display:inline-block;width:16px;height:16px;border-radius:50%;margin-right:4px;vertical-align:middle;border:1px solid var(--line)}
+</style></head><body>
+<main>
+<div id="view"><canvas id="cv" aria-label="3D practice field"></canvas><div id="timer" role="timer"><b id="bigclock">0:00</b><span id="bigphase"></span></div></div>
+<aside>
+<div class="c"><h1>Artifact Drive Lab</h1>Solo driver practice for the DECODE game</div>
+<div class="c"><div class="row"><span id="phase">Ready</span><span id="clock" class="big">2:30</span></div>
+<div class="row"><span>Score</span><span id="score" class="big">0</span></div>
+<div>Motif <span id="motif"></span></div><div>Holding <span id="held"></span></div><div>Ramp <span id="ramp"></span></div>
+<div id="msg" role="status">Press Start match.</div></div>
+<div class="c">
+<div class="row"><button id="start">Full match</button><button id="tele">Teleop 2:00</button><button id="free">Free drive</button></div>
+<div class="row"><button id="pause">Pause timer (P)</button></div>
+<label>Camera <select id="cam"><option value="driver">Driver station</option><option value="chase">Behind robot</option><option value="top">Top down</option></select> <kbd>C</kbd></label>
+<label>Alliance <select id="al"><option value="blue">Blue</option><option value="red">Red</option></select></label>
+<details open><summary><b>Robot</b></summary>
+<label>Team name <input id="name" maxlength="20" size="14" placeholder="My team"></label>
+<label>Team number <input id="num" inputmode="numeric" maxlength="6" size="7"></label>
+<label>Chassis color <input type="color" id="color" value="#c5ccd6"></label>
+<label>Drivetrain <select id="dt"><option value="mecanum">Mecanum</option><option value="tank">Tank</option><option value="xdrive">X-drive</option><option value="swerve">Swerve</option><option value="butterfly">Butterfly</option></select></label>
+<label>Length <input type="range" id="len" min="12" max="18" step="0.5" value="17"> <output></output> in</label>
+<label>Width <input type="range" id="wid" min="10" max="18" step="0.5" value="17"> <output></output> in</label>
+<label>Weight <input type="range" id="mass" min="20" max="42" value="30"> <output></output> lb</label>
+<label>Drive RPM <input type="range" id="rpm" min="200" max="600" step="5" value="435"> <output></output></label>
+<label id="trow">Tank-mode RPM <input type="range" id="trpm" min="200" max="560" step="5" value="312"> <output></output></label>
+<label>Intake <select id="intake"><option value="sloped">Sloped (wide)</option><option value="vector">Vectored (long reach)</option><option value="triangle">Triangle (funnel)</option></select></label>
+<label>Flywheel inertia <input type="range" id="fly" min="0" max="1" step="0.05" value="0.5"> <output></output></label>
+<label><input type="checkbox" id="turret" checked> Turret</label>
+<label><input type="checkbox" id="da" checked> Drive during auto (practice only)</label>
+<label><input type="checkbox" id="move" checked> Shoot on the move</label>
+<label><input type="checkbox" id="auto" checked> Auto-fire in launch zones</label>
+<label><input type="checkbox" id="sort" checked> Sort colors to the motif</label>
+<label><input type="checkbox" id="ai" checked> Auto intake</label>
+<label><input type="checkbox" id="fc" checked> Field-centric drive</label>
+<label><input type="checkbox" id="aim" checked> Aim assist while launching</label>
+<button id="defaults">Reset robot</button>
+</details>
+</div>
+<div class="c" id="break"></div>
+<div class="c"><b>Keyboard</b><br><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> drive, <kbd>←</kbd><kbd>→</kbd> turn<br>
+<kbd>Space</kbd> launch, <kbd>E</kbd> open gate (near it, or just bump the lever), <kbd>P</kbd> pause<br><kbd>Q</kbd> reorder held, <kbd>C</kbd> camera, <kbd>I</kbd> intake (when auto intake is off), <kbd>B</kbd> butterfly mode, <kbd>Shift</kbd> slow<br>
+<b>Gamepad</b><br>Sticks drive and turn, RT launch, A gate, Y reorder, LB slow, LT intake, X butterfly mode<br>
+Drive the front (arrow) into an artifact to collect it.</div>
+</aside>
+</main>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script>
+"use strict";
+const $=id=>document.getElementById(id),cv=$("cv");
+const R=2.5,COL={P:"#8b4fd1",G:"#2fa66a"};
+const keys={};
+let HL=8.5,HW=8.5,tankMode=false;
+const num=id=>+$(id).value,on=id=>$(id).checked;
+const driveType=()=>$("dt").value==="butterfly"?(tankMode?"tank":"mecanum"):$("dt").value;
+function driveSpec(){
+  const t=driveType(),rpm=$("dt").value==="butterfly"&&tankMode?num("trpm"):num("rpm"),m=num("mass");
+  const max=55*rpm/435*(t==="swerve"?0.97:1),torque=Math.pow(435/rpm,0.7)*30/m;
+  const strafe={mecanum:0.82,tank:0,xdrive:0.92,swerve:1}[t];
+  return{t,max,strafe,accF:(t==="tank"?230:190)*torque,accS:(t==="swerve"?190:140)*torque,turn:4*rpm/435,tauF:0.13*m/30,tauS:(t==="swerve"?0.13:0.17)*m/30};
+}let st,last=performance.now(),padPrev={};
+
+const goalX=a=>a==="blue"?0:144;
+const goalPt=a=>({x:a==="blue"?9:135,y:9});
+const gatePt=a=>({x:a==="blue"?9:135,y:76});
+const basePos=a=>({x:a==="blue"?96:30,y:96,s:18});
+const loadZone=a=>({x:a==="blue"?121:0,y:121,s:23});
+
+function reset(mode){
+  const al=$("al").value,balls=[];
+  for(const [x0,dir] of [[24,-1],[120,1]])
+    [["P","P","G"],["P","G","P"],["G","P","P"]].forEach((row,i)=>
+      row.forEach((c,j)=>balls.push({x:x0+dir*(j-1)*5.2,y:60+i*24,vx:0,vy:0,c})));
+  st={mode,al,balls,shots:[],ramp:[],spin:0,tur:0,feed:0,rz:[],rv:[],over:[],up:0,paused:false,held:["P","P","G"],motif:["GPP","PGP","PPG"][Math.random()*3|0],
+    r:{x:al==="blue"?48:96,y:20,h:Math.PI/2,vx:0,vy:0,w:0},
+    pts:{Leave:0,Classified:0,Overflow:0,Pattern:0,Depot:0,Base:0},
+    phase:mode==="free"?"free":mode==="tele"?"teleop":"auto",t:mode==="free"?0:mode==="tele"?120:30,cool:0,gateT:0,load:0,done:false};
+  say(mode==="free"?"Free drive: the timer counts up.":mode==="tele"?"Teleop: drive!":on("da")?"Auto: you are driving.":"Auto is running. Get ready to drive.");
+}
+const say=m=>$("msg").textContent=m;
+
+function corners(r){
+  const c=Math.cos(r.h),n=Math.sin(r.h);
+  return[[1,1],[1,-1],[-1,1],[-1,-1]].map(([a,b])=>[r.x+a*HL*c-b*HW*n,r.y+a*HL*n+b*HW*c]);
+}
+function covers(r,x,y){
+  const c=Math.cos(r.h),n=Math.sin(r.h),dx=x-r.x,dy=y-r.y;
+  return Math.abs(dx*c+dy*n)<=HL&&Math.abs(-dx*n+dy*c)<=HW;
+}
+// A launch is legal when any part of the robot is over one of the two triangles.
+function pushOff(x,y,rad){
+  const r=st.r,c=Math.cos(r.h),n=Math.sin(r.h),dx=x-r.x,dy=y-r.y,u=dx*c+dy*n,v=-dx*n+dy*c;
+  const pu=HL+rad-Math.abs(u),pv=HW+rad-Math.abs(v);
+  if(pu<=0||pv<=0)return;
+  const[nx,ny,p]=pu<pv?[-c*Math.sign(u||1),-n*Math.sign(u||1),pu]:[n*Math.sign(v||1),-c*Math.sign(v||1),pv];
+  r.x+=nx*p;r.y+=ny*p;
+  const vn=r.vx*nx+r.vy*ny;if(vn<0){r.vx-=vn*nx;r.vy-=vn*ny}
+}
+function inLaunch(){
+  const r=st.r;
+  return[...corners(r),[r.x,r.y]].some(([x,y])=>y<=72-Math.abs(x-72)||y>=120+Math.abs(x-72))||covers(r,72,72)||covers(r,72,120);
+}
+const extent=r=>({x:HL*Math.abs(Math.cos(r.h))+HW*Math.abs(Math.sin(r.h)),y:HL*Math.abs(Math.sin(r.h))+HW*Math.abs(Math.cos(r.h))});
+function input(){
+  const k=c=>keys[c]?1:0;
+  let fwd=k("KeyW")-k("KeyS"),str=k("KeyD")-k("KeyA"),turn=k("ArrowRight")-k("ArrowLeft");
+  let fire=!!keys.Space,gate=!!keys.KeyE,slow=!!(keys.ShiftLeft||keys.ShiftRight),cyc=false,take=!!keys.KeyI;
+  const p=[...(navigator.getGamepads?.()||[])].find(Boolean);
+  if(p){
+    const d=v=>Math.abs(v||0)<0.1?0:v,b=i=>!!p.buttons[i]?.pressed;
+    fwd-=d(p.axes[1]);str+=d(p.axes[0]);turn+=d(p.axes[2]);
+    fire=fire||b(7);gate=gate||b(0);slow=slow||b(4);cyc=b(3)&&!padPrev.y;padPrev.y=b(3);take=take||b(6);
+    if(b(2)&&!padPrev.x)butterfly();padPrev.x=b(2);
+  }
+  const c=v=>Math.max(-1,Math.min(1,v));
+  return{fwd:c(fwd),str:c(str),turn:c(turn),fire,gate,slow,cyc,take};
+}
+const cycle=()=>{if(st.held.length>1)st.held.push(st.held.shift())};
+const togglePause=()=>{if(st.phase!=="over"){st.paused=!st.paused;say(st.paused?"Paused.":"Go.")}};
+const butterfly=()=>{if($("dt").value==="butterfly"){tankMode=!tankMode;say(tankMode?"Tank wheels down.":"Mecanum wheels down.")}};
+const angDiff=(a,b)=>Math.atan2(Math.sin(a-b),Math.cos(a-b));
+
+function autoDrive(){
+  // Built-in auto: launch the preload, then back out of the launch zone.
+  const r=st.r;
+  if(st.held.length && st.t>18) return{fwd:0,str:0,turn:0,fire:st.t<29,gate:false,assist:true};
+  const tx=st.al==="blue"?54:90,ty=92,dx=tx-r.x,dy=ty-r.y,d=Math.hypot(dx,dy);
+  return{vx:d>2?dx/d*0.6:0,vy:d>2?dy/d*0.6:0,turn:0,fire:false,gate:false};
+}
+
+const GRAV=386,LIP=38.75,Z0=13;
+const inGoal=(x,y)=>Math.abs(x-goalX(st.al))+y<27&&y>0;
+const launchPoint=()=>{const r=st.r,o=on("turret")?-HL*0.25:0;return{x:r.x+Math.cos(r.h)*o,y:r.y+Math.sin(r.h)*o}};
+const flightTime=dist=>0.62+dist*0.0028;
+function aimInfo(){
+  const r=st.r,p=launchPoint(),gp=goalPt(st.al),dx=gp.x-p.x,dy=gp.y-p.y,dist=Math.hypot(dx,dy),T=flightTime(dist);
+  const k=on("move")?0.5:0,lx=dx/T-r.vx*k,ly=dy/T-r.vy*k,want=Math.atan2(ly,lx),yaw=r.h+(on("turret")?st.tur:0);
+  return{p,dist,T,want,yaw,speed:Math.hypot(lx,ly),err:angDiff(want,yaw)};
+}
+function fire(assist){
+  const r=st.r;
+  if(st.cool>0||!st.held.length)return;
+  if(!inLaunch()){say("Outside a launch zone.");return}
+  if(st.spin<0.93)return;
+  const{p,dist,err,yaw:base,T,speed}=aimInfo();
+  if((assist||on("turret"))&&Math.abs(err)>0.07)return;
+  // Color sorting: send the color the next ramp slot needs, if it is on board.
+  if(on("sort")){const i=st.held.indexOf(st.motif[st.ramp.length%3]);
+    if(i>0&&st.ramp.length+st.shots.length<9)st.held.unshift(...st.held.splice(i,1))}
+  // Flywheel speed is matched to the goal distance; heading and robot motion decide the rest.
+  const jit=1+(Math.random()-.5)*(0.05+dist*0.0004),yaw=base+(Math.random()-.5)*0.045;
+  const sp=speed*jit;
+  st.shots.push({c:st.held.shift(),x:p.x,y:p.y,z:Z0,
+    vx:Math.cos(yaw)*sp+r.vx*0.5,vy:Math.sin(yaw)*sp+r.vy*0.5,vz:((LIP-3)-Z0+0.5*GRAV*T*T)/T});
+  const fi=num("fly");st.cool=0.22+0.1*(1-fi);st.spin=1-Math.min(0.6,0.12+dist/220*(1.3-fi));
+}
+function flyShots(dt){
+  for(let i=st.shots.length-1;i>=0;i--){
+    const s=st.shots[i],z0=s.z;
+    s.vz-=GRAV*dt;s.x+=s.vx*dt;s.y+=s.vy*dt;s.z+=s.vz*dt;
+    // Goal backboard and field walls above the lip.
+    if(s.z<LIP+16&&inGoal(s.x,Math.max(s.y,0.1))){
+      const gx=goalX(st.al);
+      if(s.y<R){s.y=R;s.vy*=-0.25;s.vx*=0.5}
+      if(Math.abs(s.x-gx)<R){s.x=gx?144-R:R;s.vx*=-0.25;s.vy*=0.5}
+    }
+    if(s.vz<0&&z0>LIP&&s.z<=LIP&&inGoal(s.x,s.y)){st.shots.splice(i,1);score(s);continue}
+    if(s.z<=R){st.shots.splice(i,1);
+      st.balls.push({x:Math.max(R,Math.min(144-R,s.x)),y:Math.max(R,Math.min(144-R,s.y)),vx:s.vx*0.35,vy:s.vy*0.35,c:s.c});say("Missed.")}
+  }
+}
+function score(s){
+  if(st.ramp.length<9){st.rz[st.ramp.length]=28;st.rv[st.ramp.length]=8;st.ramp.push(s.c);st.pts.Classified+=3;say("Classified +3")}
+  else{st.pts.Overflow+=1;say("Ramp full: overflow +1");
+    st.over.push({c:s.c,z:28,v:8})}
+}
+const lever=a=>({x:a==="blue"?7:137,y:75});
+const nearGate=()=>{const g=gatePt(st.al);return Math.hypot(st.r.x-g.x,st.r.y-g.y)<=26};
+const bumping=()=>{const l=lever(st.al),r=st.r;return[[0,0],[2.5,0],[-2.5,0],[0,2.5],[0,-2.5]].some(([a,b])=>covers(r,l.x+a,l.y+b))};
+function openGate(){
+  if(st.gateT<=0)say(st.ramp.length?"Gate open: ramp emptying.":"Gate open (the ramp is empty).");
+  st.gateT=0.8;
+}
+function runGate(dt){
+  st.gateT-=dt;st.feed-=dt;
+  // Each artifact rolls down the ramp until it meets the gate or the one ahead of it.
+  st.ramp.forEach((c,i)=>{
+    const stop=i?st.rz[i-1]-5:(st.gateT>0?76:72);
+    st.rv[i]=Math.min(55,(st.rv[i]||0)+70*dt);st.rz[i]=(st.rz[i]??72-i*5)+st.rv[i]*dt;
+    if(st.rz[i]>=stop){st.rz[i]=stop;st.rv[i]=0}
+  });
+  // Overflow rides over the top of a full ramp and drops off the end.
+  for(let i=st.over.length-1;i>=0;i--){
+    const o=st.over[i];o.v=Math.min(55,o.v+70*dt);o.z+=o.v*dt;
+    if(o.z>=78){st.over.splice(i,1);st.balls.push({x:st.al==="blue"?9:135,y:80,vx:(st.al==="blue"?1:-1)*8,vy:o.v*0.6,c:o.c})}
+  }
+  if(st.gateT>0&&st.ramp.length&&st.feed<=0&&(st.rz[0]??72)>=71){
+    const d=st.al==="blue"?1:-1,r=st.r,ex=st.al==="blue"?6:138,c=st.ramp.shift();
+    const atExit=Math.hypot(r.x+Math.cos(r.h)*HL-ex,r.y+Math.sin(r.h)*HL-77)<=11;
+    if(atExit&&st.held.length<3&&(on("ai")||st.take)){st.held.push(c);say("Gate intake: "+st.held.length+" held.")}
+    else st.balls.push({x:st.al==="blue"?9:135,y:80,vx:d*(5+Math.random()*7),vy:34+Math.random()*10,c});
+    st.rz.shift();st.rv.shift();st.feed=0.12;
+  }
+}
+const patternPts=()=>st.ramp.reduce((n,c,i)=>n+(c===st.motif[i%3]?2:0),0);
+
+function endAuto(){
+  if(!inLaunch())st.pts.Leave=3;
+  st.pts.Pattern+=patternPts();
+}
+function endMatch(){
+  st.pts.Pattern+=patternPts();
+  const gx=goalX(st.al);
+  st.pts.Depot=st.balls.filter(b=>b.y<30&&Math.abs(b.x-gx)+b.y<34).length;
+  const b=basePos(st.al),r=st.r,e=extent(r);
+  const full=r.x-e.x>=b.x&&r.x+e.x<=b.x+b.s&&r.y-e.y>=b.y&&r.y+e.y<=b.y+b.s;
+  const part=r.x+e.x>b.x&&r.x-e.x<b.x+b.s&&r.y+e.y>b.y&&r.y-e.y<b.y+b.s;
+  st.pts.Base=full?10:part?5:0;
+  st.phase="over";say("Match over. Final score "+total()+".");
+}
+const total=()=>Object.values(st.pts).reduce((a,b)=>a+b,0);
+
+function step(dt){
+  const inp=input();
+  if(inp.cyc)cycle();
+  if(st.phase!=="free"&&st.phase!=="over"&&!st.paused){
+    st.t-=dt;
+    if(st.t<=0){
+      if(st.phase==="auto"){endAuto();st.phase="switch";st.t=8;say(on("da")?"Transition: keep driving.":"Pick up your controller.")}
+      else if(st.phase==="switch"){st.phase="teleop";st.t=120;say("Teleop: drive!")}
+      else{st.t=0;endMatch()}
+    }else if(st.phase==="teleop"&&st.t<20&&st.t+dt>=20)say("Endgame: 20 seconds. Plan your return to base.");
+  }
+  if(st.phase==="over"||st.paused)return;
+  if(st.phase==="free")st.up+=dt;
+  st.cool-=dt;
+  const r=st.r,max=driveSpec().max;
+  let c=inp,tvx=0,tvy=0,w=0,shoot=false,assist=on("aim"),gate=false;
+  const scripted=st.phase==="auto"&&!on("da");
+  if(scripted){c=autoDrive();assist=true}
+  const d=driveSpec();
+  if((st.phase!=="switch"||on("da"))){
+    const sl=c.slow?0.4:1;
+    if(c.vx!==undefined){
+      // Auto: tank drives turn toward the target first, the others translate.
+      if(d.t==="tank"){const m=Math.hypot(c.vx,c.vy);if(m>0){const a=angDiff(Math.atan2(c.vy,c.vx),r.h),back=Math.abs(a)>Math.PI/2,aa=back?angDiff(a,Math.PI):a;
+        w=Math.max(-d.turn,Math.min(d.turn,aa*5));const f=(back?-1:1)*m*max*Math.max(0,Math.cos(aa));tvx=Math.cos(r.h)*f;tvy=Math.sin(r.h)*f}}
+      else{tvx=c.vx*max;tvy=c.vy*max}
+    }else{
+      // Field-centric: forward means "away from your driver station". Red stands on the left.
+      const h=on("fc")&&d.t!=="tank"&&!scripted?(st.al==="red"?0:Math.PI):r.h;
+      let f=c.fwd,sd=c.str*d.strafe;const m=Math.max(1,Math.hypot(f,sd));
+      tvx=(Math.cos(h)*f-Math.sin(h)*sd)/m*max*sl;
+      tvy=(Math.sin(h)*f+Math.cos(h)*sd)/m*max*sl;
+    }
+    if(c.vx===undefined||d.t!=="tank")w=c.turn*d.turn*sl;
+    shoot=c.fire;gate=c.gate;
+    if(shoot&&assist&&!on("turret")&&st.held.length&&inLaunch())w=Math.max(-d.turn,Math.min(d.turn,aimInfo().err*7));
+  }
+  // Turret tracks the goal; without one it stays locked to the chassis.
+  if(on("turret")){const a=aimInfo();st.tur=angDiff(st.tur-r.w*dt+Math.max(-7*dt,Math.min(7*dt,a.err)),0)}else st.tur=0;
+  // Response in the robot frame: motors lag, and wheels without strafe cannot slide sideways.
+  {
+    const cs=Math.cos(r.h),sn=Math.sin(r.h);
+    let u=r.vx*cs+r.vy*sn,v=-r.vx*sn+r.vy*cs;
+    const tu=tvx*cs+tvy*sn,tv=d.t==="tank"?0:-tvx*sn+tvy*cs;
+    const resp=(now,to,tau,cap)=>now+Math.max(-cap*dt,Math.min(cap*dt,(to-now)*(1-Math.exp(-dt/tau))));
+    u=resp(u,tu,d.tauF,d.accF);v=d.t==="tank"?v*Math.exp(-dt/0.04):resp(v,tv,d.tauS,d.accS);
+    r.vx=u*cs-v*sn;r.vy=u*sn+v*cs;
+    r.w+=(w-r.w)*(1-Math.exp(-dt/0.09));
+  }
+  r.x+=r.vx*dt;r.y+=r.vy*dt;r.h+=r.w*dt;
+  for(let pass=0;pass<2;pass++)for(let k=0;k<4;k++){
+    const[px,py]=corners(r)[k],ox=px-r.x,oy=py-r.y;
+    const hit=(nx,ny,pen)=>{
+      if(pen<=0)return;
+      r.x+=nx*pen;r.y+=ny*pen;
+      const rn=ox*ny-oy*nx,vn=(r.vx-r.w*oy)*nx+(r.vy+r.w*ox)*ny,I=(HL*HL+HW*HW)/3;
+      if(vn<0){const j=-1.1*vn/(1+rn*rn/I);r.vx+=j*nx;r.vy+=j*ny;r.w+=j*rn/I}
+    };
+    hit(1,0,-px);hit(-1,0,px-144);hit(0,1,-py);
+    if(py<74){
+      const l=6.5-px,rr=px-137.5,d=74-py;
+      if(l>0){if(d<l)hit(0,1,d);else hit(1,0,l)}
+      if(rr>0){if(d<rr)hit(0,1,d);else hit(-1,0,rr)}
+    }hit(0,-1,py-144);
+    hit(Math.SQRT1_2,Math.SQRT1_2,(27-px-py)*Math.SQRT1_2);
+    hit(-Math.SQRT1_2,Math.SQRT1_2,(27-(144-px)-py)*Math.SQRT1_2);
+  }
+  pushOff(6.5,74,0);pushOff(137.5,74,0);
+  const e=extent(r);
+  if(on("auto")&&(st.phase!=="switch"||on("da"))&&st.held.length&&inLaunch()&&Math.abs(aimInfo().err)<0.07)shoot=true;
+  if(shoot)fire(assist);
+  if(gate){if(nearGate())openGate();else say("Drive closer to your gate (the ring by the ramp).")}
+  if((st.phase!=="switch"||on("da"))&&bumping())openGate();
+  st.take=inp.take;runGate(dt);
+
+  const cos=Math.cos(r.h),sin=Math.sin(r.h);
+  for(let i=st.balls.length-1;i>=0;i--){
+    const b=st.balls[i];
+    b.x+=b.vx*dt;b.y+=b.vy*dt;const f=Math.exp(-2.2*dt);b.vx*=f;b.vy*=f;
+    const dx=b.x-r.x,dy=b.y-r.y;let u=dx*cos+dy*sin,v=-dx*sin+dy*cos;
+    const it={sloped:[HW-1.5,0.8],vector:[HW*0.65,3.5],triangle:[HW*0.82,1.8]}[$("intake").value];
+    if((st.phase!=="switch"||on("da"))&&(on("ai")||inp.take||st.phase==="auto")&&u>HL-1&&u<HL+R+it[1]&&Math.abs(v)<((b.x<R+1||b.x>144-R-1||b.y<R+1||b.y>144-R-1)?HW:it[0])&&st.held.length<3){
+      st.held.push(b.c);st.balls.splice(i,1);continue;
+    }
+    const lu=HL+R,lv=HW+R;
+    if(Math.abs(u)<lu&&Math.abs(v)<lv){
+      const front=lu-Math.abs(u)<lv-Math.abs(v),su=front?Math.sign(u||1):0,sv=front?0:Math.sign(v||1);
+      if(front)u=su*lu;else v=sv*lv;
+      b.x=r.x+u*cos-v*sin;b.y=r.y+u*sin+v*cos;
+      const nx=su*cos-sv*sin,ny=su*sin+sv*cos,cvx=r.vx-r.w*(b.y-r.y),cvy=r.vy+r.w*(b.x-r.x);
+      const vn=(b.vx-cvx)*nx+(b.vy-cvy)*ny;
+      if(vn<0){b.vx-=1.3*vn*nx;b.vy-=1.3*vn*ny}
+      b.vx+=nx*40*dt;b.vy+=ny*40*dt;
+    }
+    for(let j=0;j<i;j++){
+      const o=st.balls[j],ax=b.x-o.x,ay=b.y-o.y,d=Math.hypot(ax,ay);
+      if(d>0&&d<2*R){const p=(2*R-d)/2/d;b.x+=ax*p;b.y+=ay*p;o.x-=ax*p;o.y-=ay*p;
+        b.vx+=ax*p*4;b.vy+=ay*p*4;o.vx-=ax*p*4;o.vy-=ay*p*4}
+    }
+    // Nothing rolls under a ramp or into a goal's footprint: keep artifacts where an intake can reach.
+    {
+      const side=b.x<72?0:1,lx=side?144-b.x:b.x,lim=6.5+R;
+      if(b.y<76+R&&lx<lim){
+        if(b.y>70&&76+R-b.y<lim-lx){b.y=76+R;b.vy=Math.abs(b.vy)*0.4}
+        else{b.x=side?144-lim:lim;b.vx=(side?-1:1)*Math.abs(b.vx)*0.4}
+      }
+      const lx2=side?144-b.x:b.x,pen=27+R*Math.SQRT2-lx2-b.y;
+      if(pen>0){b.x+=(side?-1:1)*pen/2;b.y+=pen/2;b.vx*=0.4;b.vy*=0.4}
+    }
+    if(b.x<R||b.x>144-R){b.x=Math.max(R,Math.min(144-R,b.x));b.vx*=-0.4}
+    if(b.y<R||b.y>144-R){b.y=Math.max(R,Math.min(144-R,b.y));b.vy*=-0.4}
+    pushOff(b.x,b.y,R-0.15);
+  }
+  st.spin=Math.min(1,st.spin+dt*(3.6-2.2*num("fly")));
+  flyShots(dt);
+  // Human player: restock the loading zone when it is empty.
+  const z=loadZone(st.al);
+  const busy=st.balls.some(b=>b.x>z.x&&b.x<z.x+z.s&&b.y>z.y)||(r.x+e.x>z.x&&r.x-e.x<z.x+z.s&&r.y+e.y>z.y);
+  st.load=busy?0:st.load+dt;
+  if(st.load>3){st.load=0;["P","G","P"].forEach((col,i)=>st.balls.push({x:z.x+6+i*5.5,y:138,vx:0,vy:0,c:col}))}
+}
+
+// ---- 3D view. World: x = field x, z = field y (toward audience), y = up. Inches.
+const gl=new THREE.WebGLRenderer({canvas:cv,antialias:true});
+gl.setPixelRatio(Math.min(devicePixelRatio,2));gl.shadowMap.enabled=true;gl.shadowMap.type=THREE.PCFSoftShadowMap;
+const scene=new THREE.Scene();scene.background=new THREE.Color("#0d1015");
+const camera=new THREE.PerspectiveCamera(48,1,1,1200);
+scene.add(new THREE.HemisphereLight(0xdfe8ff,0x34302c,0.75));
+const sun=new THREE.DirectionalLight(0xfff4e0,0.65);sun.position.set(30,190,150);sun.target.position.set(72,0,72);
+sun.castShadow=true;sun.shadow.mapSize.set(2048,2048);
+Object.assign(sun.shadow.camera,{left:-120,right:120,top:120,bottom:-120,near:20,far:420});
+scene.add(sun,sun.target);
+const HEX={blue:0x2f7df6,red:0xe8433c};
+const mat=(color,o={})=>new THREE.MeshStandardMaterial({color,roughness:0.7,metalness:0.05,...o});
+function mesh(geo,m,x,y,z,parent=scene){const o=new THREE.Mesh(geo,m);o.position.set(x,y,z);o.castShadow=o.receiveShadow=true;parent.add(o);return o}
+const cube=(w,h,d,m,x,y,z,p)=>mesh(new THREE.BoxGeometry(w,h,d),m,x,y,z,p);
+const cyl=(r,h,m,x,y,z,p,seg=28)=>mesh(new THREE.CylinderGeometry(r,r,h,seg),m,x,y,z,p);
+function canvasTex(w,h,paint){const c=document.createElement("canvas");c.width=w;c.height=h;paint(c.getContext("2d"));const t=new THREE.CanvasTexture(c);t.anisotropy=8;return t}
+
+const floorTex=canvasTex(1440,1440,g=>{
+  const L=(pts,col,w=20)=>{g.strokeStyle=col;g.lineWidth=w;g.beginPath();pts.forEach(([x,y],i)=>i?g.lineTo(x*10,y*10):g.moveTo(x*10,y*10));g.stroke()};
+  g.fillStyle="#565b63";g.fillRect(0,0,1440,1440);
+  for(let i=0;i<9000;i++){g.fillStyle=Math.random()<.5?"#ffffff0c":"#0000001a";g.fillRect(Math.random()*1440,Math.random()*1440,5,5)}
+  for(let i=0;i<=6;i++){L([[i*24,0],[i*24,144]],"#2c2f35",5);L([[0,i*24],[144,i*24]],"#2c2f35",5)}
+  L([[0,0],[72,72],[144,0]],"#f2f2f2");L([[48,144],[72,120],[96,144]],"#f2f2f2");
+  for(const a of["blue","red"]){
+    const c=a==="blue"?"#2f7df6":"#e8433c",gx=goalX(a),d=a==="blue"?1:-1,b=basePos(a),z=loadZone(a);
+    L([[gx+d*31,.5],[gx+d*.5,31]],"#f2f2f2");
+    g.strokeStyle=c;g.lineWidth=20;g.strokeRect(b.x*10,b.y*10,b.s*10,b.s*10);
+    g.strokeStyle="#f2f2f2";g.strokeRect(z.x*10+4,z.y*10+4,z.s*10-8,z.s*10-8);
+    const tx=a==="blue"?0:137.9;
+    g.lineWidth=14;g.strokeStyle=c;g.strokeRect(tx*10,720,61,465);
+    for(const y of[60,84,108])L([[a==="blue"?19:115,y],[a==="blue"?29:125,y]],"#f2f2f2",14);
+  }
+});
+const floor=mesh(new THREE.PlaneGeometry(144,144),new THREE.MeshStandardMaterial({map:floorTex,roughness:0.95}),72,0,72);
+floor.rotation.x=-Math.PI/2;floor.castShadow=false;
+cube(520,1,520,mat(0x16191f),72,-1.2,72).castShadow=false;
+
+// Perimeter: clear panels, black rails and posts.
+const glass=mat(0xbfd6ee,{transparent:true,opacity:0.14,depthWrite:false,side:THREE.DoubleSide}),rail=mat(0x16181c,{metalness:0.5,roughness:0.4});
+for(const[x,z,rot]of[[72,-.6,0],[72,144.6,0],[-.6,72,1],[144.6,72,1]]){
+  const grp=new THREE.Group();grp.position.set(x,0,z);grp.rotation.y=rot*Math.PI/2;scene.add(grp);
+  cube(144,11,.4,glass,0,6,0,grp).castShadow=false;cube(146,1.2,1.2,rail,0,12,0,grp);cube(146,1,1.2,rail,0,.5,0,grp);
+  for(let i=-3;i<=3;i++)cube(1.2,12,1.2,rail,i*24,6,0,grp);
+}
+// Alliance areas: red on the left from the audience, blue on the right.
+for(const[a,x]of[["red",-30],["blue",174]]){const m=cube(54,.3,96,mat(HEX[a],{transparent:true,opacity:0.28}),x,-.4,72);m.castShadow=false}
+
+// Goals: triangular tower, open top at 38.75 in, backboard above.
+const gates={};
+for(const a of["blue","red"]){
+  const gx=goalX(a),d=a==="blue"?1:-1,c=HEX[a],m=mat(c,{roughness:0.5});
+  const wall=(ax,az,bx,bz,y0,y1,mt)=>{const o=cube(Math.hypot(bx-ax,bz-az),y1-y0,.8,mt,(ax+bx)/2,(y0+y1)/2,(az+bz)/2);o.rotation.y=-Math.atan2(bz-az,bx-ax);return o};
+  wall(gx+d*27,.4,gx+d*.4,27,0,LIP-9,m);
+  wall(gx+d*27,.4,gx+d*.4,27,LIP-9,LIP,mat(c,{transparent:true,opacity:0.45}));
+  wall(gx,.4,gx+d*27,.4,0,LIP,m);wall(gx+d*.4,0,gx+d*.4,27,0,LIP,m);
+  wall(gx,0,gx+d*27,0,LIP,LIP+15,mat(c,{transparent:true,opacity:0.6}));wall(gx,0,gx,27,LIP,LIP+15,mat(c,{transparent:true,opacity:0.6}));
+  wall(gx+d*27,.4,gx+d*.4,27,LIP,LIP+1,mat(0xf5f5f5));
+  const tag=mesh(new THREE.PlaneGeometry(8.1,8.1),new THREE.MeshBasicMaterial({map:canvasTex(80,80,g=>{g.fillStyle="#fff";g.fillRect(0,0,80,80);g.fillStyle="#000";g.fillRect(8,8,64,64);g.fillStyle="#fff";
+    for(let i=0;i<36;i++)if((i*7+(a==="blue"?3:5))%5<2)g.fillRect(16+(i%6)*8,16+(i/6|0)*8,8,8)})}),gx+d*14,21,14);
+  tag.rotation.y=d*Math.PI/4;
+  // Classifier ramp along the side wall, sloping down from the goal to the gate.
+  const x=gx+d*3.2,len=49,slope=Math.atan2(17-6,len);
+  const deck=cube(5.6,.5,len,mat(0x9aa3b0,{metalness:0.6,roughness:0.35}),x,11.5-3,27+len/2);deck.rotation.x=slope;
+  for(const off of[-3,3]){const s=cube(.4,4,len,mat(c,{transparent:true,opacity:0.5}),x+off,11.5-1,27+len/2);s.rotation.x=slope}
+  for(const z of[30,52,74])cube(5,(z<40?13:z<60?9:5),1,rail,x,(z<40?6.5:z<60?4.5:2.5),z);
+  const piv=new THREE.Group();piv.position.set(gx+d*7,3.5,75);scene.add(piv);
+  cube(4,3,2,mat(0xf2f2f2),0,0,0,piv);cube(1,7,1,mat(c),0,-1,0,piv);gates[a]=piv;
+}
+// Obelisk behind the far wall, showing the motif.
+const obTex=canvasTex(128,256,()=>{}),obelisk=cyl(6.4,23,mat(0xffffff,{map:obTex}),72,11.5,-9,scene,3);
+let obShown="";
+function paintObelisk(m){const g=obTex.image.getContext("2d");g.fillStyle="#20232a";g.fillRect(0,0,128,256);
+  [...m].forEach((c,i)=>{g.fillStyle=COL[c];g.beginPath();g.ellipse(64,44+i*80,19,32,0,0,7);g.fill()});obTex.needsUpdate=true}
+
+// Balls with the holes of a practice ball painted on.
+const ballGeo=new THREE.SphereGeometry(R,24,18),ballMat={};
+for(const k in COL)ballMat[k]=new THREE.MeshStandardMaterial({roughness:0.45,map:canvasTex(256,128,g=>{g.fillStyle=COL[k];g.fillRect(0,0,256,128);g.fillStyle="#00000070";
+  for(const[y,n,o]of[[30,5,0],[64,7,18],[98,5,25]])for(let i=0;i<n;i++){g.beginPath();g.ellipse(o+i*256/n+10,y,9,9,0,0,7);g.fill()}})});
+const pool=[];
+
+// Robot model, rebuilt whenever its settings change.
+const alu=mat(0xd7dde6,{metalness:0.45,roughness:0.28}),black=mat(0x1b1d22,{roughness:0.55}),plate=mat(0x2f7df6,{roughness:0.3,metalness:0.2}),body=mat(0xc5ccd6,{roughness:0.35,metalness:0.3}),
+  tread=mat(0x8d949e,{metalness:0.4,roughness:0.35}),green=mat(0x39d98a,{roughness:0.5}),glow=mat(0x2f7df6,{emissive:0x2f7df6,emissiveIntensity:0.9}),
+  lamp=mat(0xffffff,{emissive:0xbfe4ff,emissiveIntensity:0.9}),smoke=mat(0xbfd6ee,{transparent:true,opacity:0.22,roughness:0.1,side:THREE.DoubleSide,depthWrite:false});
+let bot,wheels,roller,fly,turretGrp,heldMeshes,botKey="";
+// A flat part with rounded corners, extruded with a small bevel. Drawn in x (length) and y (height or width).
+function slab(pts,depth,m,parent,holes=[]){
+  const sh=new THREE.Shape(),n=pts.length;
+  pts.forEach((p,i)=>{
+    const a=pts[(i+n-1)%n],b=pts[(i+1)%n],cut=(q)=>{const dx=q[0]-p[0],dy=q[1]-p[1],l=Math.hypot(dx,dy)||1,k=Math.min(p[2]??0.6,l/2)/l;return[p[0]+dx*k,p[1]+dy*k]};
+    const s=cut(a),e=cut(b);i?sh.lineTo(...s):sh.moveTo(...s);sh.quadraticCurveTo(p[0],p[1],...e);
+  });
+  for(const o of holes){const h=new THREE.Path();
+    if(typeof o[0]==="number")h.absarc(o[0],o[1],o[2],0,Math.PI*2,true);
+    else{ // polygon pocket, shrunk toward its centre so a web of metal is left between pockets
+      const cx=o.reduce((a,q)=>a+q[0],0)/o.length,cy=o.reduce((a,q)=>a+q[1],0)/o.length;
+      o.forEach(([x,y],i)=>{const k=1-0.32/Math.max(Math.hypot(x-cx,y-cy),0.6),px=cx+(x-cx)*k,py=cy+(y-cy)*k;i?h.lineTo(px,py):h.moveTo(px,py)});h.closePath()}
+    sh.holes.push(h)}
+  const geo=new THREE.ExtrudeGeometry(sh,{depth,bevelEnabled:true,bevelThickness:0.12,bevelSize:0.12,bevelSegments:2,curveSegments:14});
+  geo.translate(0,0,-depth/2);
+  return mesh(geo,m,0,0,0,parent);
+}
+const tube=(r,len,m,x,y,z,p,axis="z")=>{const o=cyl(r,len,m,x,y,z,p);if(axis==="z")o.rotation.x=Math.PI/2;else if(axis==="x")o.rotation.z=Math.PI/2;return o};
+function buildBot(){
+  if(bot){scene.remove(bot);bot.traverse(o=>o.geometry&&o.geometry!==ballGeo&&o.geometry.dispose());bot.traverse(o=>{if(o.userData.sign){o.material.map.dispose();o.material.dispose()}})}
+  bot=new THREE.Group();scene.add(bot);wheels=[];
+  const L=HL*2,t=$("dt").value==="butterfly"?driveType():$("dt").value;
+  for(const sx of[1,-1])for(const sz of[1,-1]){
+    const w=new THREE.Group();w.position.set(sx*(HL-2.6),2.3,sz*(HW-0.95));bot.add(w);
+    if(t==="xdrive")w.rotation.y=sx*sz*Math.PI/4;
+    if(t==="swerve")cyl(2.6,2.2,black,sx*(HL-2.6),4.9,sz*(HW-1.9),bot);
+    const spin=new THREE.Group();w.add(spin);
+    const roll=t==="mecanum"||t==="xdrive";
+    if(roll){
+      tube(1.25,1.3,black,0,0,0,spin);
+      const RO=2.3,RM=1.8,pts=[new THREE.Vector2(0,-1.06)];
+      for(let i=0;i<=12;i++){const q=-1.06+i*2.12/12;pts.push(new THREE.Vector2(RO-Math.sqrt(RM*RM+q*q/2),q))}
+      pts.push(new THREE.Vector2(0,1.06));
+      const barrel=new THREE.LatheGeometry(pts,20),up=new THREE.Vector3(0,1,0);
+      for(let i=0;i<12;i++){const a=i*Math.PI/6,q=mesh(barrel.clone(),tread,Math.cos(a)*RM,Math.sin(a)*RM,0,spin);
+        q.quaternion.setFromUnitVectors(up,new THREE.Vector3(-Math.sin(a),Math.cos(a),sx*sz).normalize())}
+    }else{
+      mesh(new THREE.TorusGeometry(1.75,.55,18,56),black,0,0,0,spin);tube(1.3,1.2,black,0,0,0,spin);
+    }
+    for(const face of[-0.8,0.8]){
+      mesh(new THREE.TorusGeometry(1.15,0.18,12,48),alu,0,0,face,spin);
+      for(let i=0;i<3;i++)cube(2.3,0.26,0.16,alu,0,0,face,spin).rotation.z=i*Math.PI/3;
+    }
+    tube(0.5,1.9,plate,0,0,0,spin);
+    wheels.push({w,spin,sx,sz});
+  }
+  // Full-height side covers with truss pockets; the wheels sit behind them.
+  const h=HL-0.1;
+  for(const sz of[1,-1]){
+    const x0=-h+1.3,x1=h-1.3,n=Math.max(4,Math.round((x1-x0)/2.6)),step=(x1-x0)/n,pockets=[];
+    for(let i=0;i<n;i++){const a=x0+i*step,b=a+step;
+      pockets.push(i%2?[[a,5.4],[b,5.4],[b,1.9]]:[[a,5.4],[b,5.4],[a,1.9]]);
+      pockets.push(i%2?[[a,5.4],[a,1.9],[b,1.9]]:[[a,1.9],[b,1.9],[b,5.4]])}
+    slab([[-h,2.2,1.4],[-h+1.4,.8,.6],[h-1.4,.8,.6],[h,2.2,1.4],[h,6,1],[h-2.6,9.3,1.6],[-h+1.6,9.3,1.6],[-h,7.6,1.2]],.35,body,bot,pockets).position.z=sz*(HW+0.3);
+    cube(h*2-1.8,4.2,.12,black,0,3.5,sz*(HW+0.06),bot);
+    slab([[-h+1,1,.4],[h-1,1,.4],[h-1,5,.4],[-h+1,5,.4]],.2,black,bot).position.z=sz*(HW-2.1);
+    cube(L-1,.35,2.3,black,0,5.3,sz*(HW-.85),bot);           // fender over the wheels
+    cube(L-5,.4,.15,glow,-.6,8.85,sz*(HW+.6),bot);
+    for(const x of[-h+.7,h-.7,-h/3,h/3])for(const y of[1.3])tube(.24,.2,alu,x,y,sz*(HW+.58),bot);
+  }
+  slab([[-HW+.3,1.2,.8],[HW-.3,1.2,.8],[HW-.3,6,1],[-HW+.3,6,1]],.35,body,bot,
+    [-1,0,1].map(k=>{const c=k*(HW*2-2)/3,w=(HW*2-2)/6.4;return[[c-w,2.2],[c+w,2.2],[c+w,4.9],[c-w,4.9]]})).rotation.y=Math.PI/2;
+  bot.children[bot.children.length-1].position.x=-HL+.15;
+  // Deck, electronics hub and battery.
+  slab([[-h+.6,-HW+2.4,1.5],[h-2.6,-HW+2.4,1.5],[h-2.6,HW-2.4,1.5],[-h+.6,HW-2.4,1.5]],.35,black,bot).rotation.x=Math.PI/2;
+  bot.children[bot.children.length-1].position.y=4.4;
+  cube(3.6,1.2,5,body,-HL+2.6,5.3,0,bot);cube(.3,.5,.3,glow,-HL+1.5,6,1.6,bot);cube(.3,.5,.3,green,-HL+1.5,6,.7,bot);
+  for(const sz of[1,-1])tube(.55,L-3,alu,-.6,3.1,sz*(HW-3.4),bot,"x");
+  cube(.5,.5,HW*2-5,lamp,HL-2.8,5,0,bot);
+  // Intake: compliant wheels on a hex shaft.
+  const style=$("intake").value,mouth=style==="sloped"?HW*2-3.4:style==="triangle"?HW*1.64:HW*1.3;
+  roller=new THREE.Group();roller.position.set(HL-.5,3.5,0);roller.rotation.x=Math.PI/2;bot.add(roller);
+  cyl(.45,mouth,alu,0,0,0,roller,6);
+  const nW=Math.max(4,Math.round(mouth/2.2));
+  for(let i=0;i<=nW;i++){const y=(i/nW-.5)*(mouth-.8),rad=style==="vector"?1.7:1.5,m=i%2?black:green;
+    mesh(new THREE.TorusGeometry(rad-.38,.38,16,48),m,0,y,0,roller).rotation.x=Math.PI/2;
+    cyl(rad-.5,.6,i%2?green:black,0,y,0,roller,40)}
+  if(style!=="sloped")for(const sz of[1,-1]){const g=slab([[-2,-.7,.7],[2,-.3,.3],[2,.3,.3],[-2,.7,.7]],.4,plate,bot);g.position.set(HL-.6,2.4,sz*(mouth/2+.5));g.rotation.set(Math.PI/2,0,sz*(style==="triangle"?.55:.15))}
+  // Launcher: twin curved side plates, grooved flywheel and a clear hood, on a geared ring or bolted forward.
+  const tur=on("turret");
+  turretGrp=new THREE.Group();turretGrp.position.set(tur?-HL*.25:-2,9.2*.2,0);turretGrp.scale.setScalar(.8);bot.add(turretGrp);
+  if(tur){cyl(4.3,.6,black,0,9.2,0,turretGrp);mesh(new THREE.TorusGeometry(4.35,.32,8,48),alu,0,9.5,0,turretGrp).rotation.x=Math.PI/2;
+    for(let i=0;i<28;i++){const a=i*Math.PI*2/28;cube(.45,.45,.45,alu,Math.cos(a)*4.7,9.2,Math.sin(a)*4.7,turretGrp).rotation.y=-a}}
+  // Hooded flywheel: balls feed up the back, ride over the wheel under the hood and leave out the open front.
+  const AX=.6,AY=10.9,at=(deg,r)=>[AX+Math.cos(deg*Math.PI/180)*r,AY+Math.sin(deg*Math.PI/180)*r];
+  const outline=[[3.2,9.4,.5],[3,11.6,.8],[...at(78,6.1),.8],...[100,125,150].map(d=>[...at(d,6.35),2]),[...at(166,6.2),.8],[-4,9.4,.6]];
+  for(const sz of[1,-1]){
+    slab(outline,.3,plate,turretGrp,[
+      [at(95,5.3),at(122,5.3),at(108,2.4)],[at(134,5.4),at(158,5.4),at(152,2.6)],[at(45,2.2),at(75,5),at(84,2.6)]]).position.z=sz*3.35;
+    mesh(new THREE.TorusGeometry(.75,.2,12,32),alu,AX,AY,sz*3.6,turretGrp);   // bearing
+    for(const[x,y]of[[2.6,10],[-3.5,10],at(86,5.8),at(162,5.7)])tube(.2,.25,alu,x,y,sz*3.6,turretGrp);
+  }
+  // Everything in this group turns about the axle (the z axis through the two bearings).
+  fly=new THREE.Group();fly.position.set(AX,AY,0);turretGrp.add(fly);
+  cyl(.42,9.4,alu,0,0,.6,fly,6).rotation.x=Math.PI/2;
+  tube(1.35,5.2,black,0,0,0,fly);
+  for(const z of[-1.7,0,1.7])mesh(new THREE.TorusGeometry(1.37,.18,12,48),green,0,0,z,fly);
+  tube(.95,.5,tread,0,0,4.7,fly);
+  for(let i=0;i<3;i++)cube(1.7,.22,.14,black,0,0,5,fly).rotation.z=i*Math.PI/3;
+  // Motor and belt that drive the axle.
+  const mx=-2.9,my=10,dx=AX-mx,dy=AY-my;
+  tube(1,2.4,black,mx,my,2.4,turretGrp);tube(.7,1.2,alu,mx,my,4.4,turretGrp);
+  for(const o of[-.72,.72]){const belt=cube(Math.hypot(dx,dy),.18,.4,black,(AX+mx)/2,(AY+my)/2+o*1.15,4.7,turretGrp);belt.rotation.z=Math.atan2(dy-o*.7,dx)}
+  const arc=(r0,r1,d0,d1,depth,m)=>{const a0=d0*Math.PI/180,a1=d1*Math.PI/180,sh=new THREE.Shape();sh.absarc(0,0,r1,a0,a1,false);sh.absarc(0,0,r0,a1,a0,true);
+    const geo=new THREE.ExtrudeGeometry(sh,{depth,bevelEnabled:false,curveSegments:40});geo.translate(0,0,-depth/2);return mesh(geo,m,AX,AY,0,turretGrp)};
+  arc(5.75,6.05,88,164,6.3,body);
+  for(const z of[-1.6,1.6])arc(6.05,6.18,96,156,.35,glow).position.z=z;
+  // Camera on a short mast.
+  cube(.6,3.6,.6,alu,HL-3.4,6.4,HW-3.4,bot);cube(1.2,1.2,1.8,black,HL-3.2,8.6,HW-3.4,bot);tube(.42,.4,lamp,HL-2.5,8.6,HW-3.4,bot,"x");
+  heldMeshes=[0,1,2].map(i=>mesh(ballGeo,ballMat.P,HL-4.5-i*Math.min(4.6,(L-6)/3),7.2,0,bot));
+  const label=[$("name").value.trim(),$("num").value.trim()].filter(Boolean).join(" ")||"DRIVE LAB";
+  const tex=canvasTex(512,128,g=>{g.fillStyle="#fff";g.beginPath();g.moveTo(20,6);g.arcTo(506,6,506,122,20);g.arcTo(506,122,6,122,20);g.arcTo(6,122,6,6,20);g.arcTo(6,6,506,6,20);g.fill();
+    g.fillStyle="#14161a";g.font="800 72px system-ui";g.textAlign="center";g.textBaseline="middle";g.fillText(label,256,68,470)});
+  for(const sz of[1,-1]){const m=mesh(new THREE.PlaneGeometry(Math.min(8.5,L-7),2.1),new THREE.MeshBasicMaterial({map:tex.clone(),transparent:true}),-.4,7.2,sz*(HW+0.62),bot);
+    m.material.map.needsUpdate=true;m.userData.sign=true;m.castShadow=false;if(sz<0)m.rotation.y=Math.PI}
+  tex.dispose();
+}
+const guide=mesh(new THREE.RingGeometry(17.4,18,48),new THREE.MeshBasicMaterial({color:0xffffff,transparent:true,opacity:0.35}),0,.15,76);
+guide.rotation.x=-Math.PI/2;guide.castShadow=false;
+const look=new THREE.Vector3(72,0,68),want=new THREE.Vector3(),eye=new THREE.Vector3(72,120,230);
+let camKey="";
+function draw(dt=0.016){
+  const w=cv.clientWidth,h=cv.clientHeight;
+  if(cv.width!==Math.floor(w*gl.getPixelRatio())||cv.height!==Math.floor(h*gl.getPixelRatio())){gl.setSize(w,h,false);camera.aspect=w/h;camera.updateProjectionMatrix()}
+  const r=st.r,mode=$("cam").value,red=st.al==="red",far=Math.max(1,1.15/camera.aspect);
+  const aimAt=new THREE.Vector3();
+  if(mode==="driver"){want.set(72+(red?-1:1)*(112*far+8),106*far,96);aimAt.set(72+(red?6:-6),0,64)}
+  else if(mode==="chase"){want.set(r.x-Math.cos(r.h)*46,40,r.y-Math.sin(r.h)*46);aimAt.set(r.x+Math.cos(r.h)*24,8,r.y+Math.sin(r.h)*24)}
+  else{want.set(72,200*far,72.1);aimAt.set(72,0,72)}
+  const k=camKey===mode+st.al?1-Math.exp(-dt*9):1;camKey=mode+st.al;
+  eye.lerp(want,k);look.lerp(aimAt,k);camera.position.copy(eye);camera.lookAt(look);
+
+  plate.color.setHex(HEX[st.al]);glow.color.setHex(HEX[st.al]);glow.emissive.setHex(HEX[st.al]);body.color.set($("color").value);
+  const bk=["len","wid","dt","intake","name","num"].map(i=>$(i).value).join("|")+on("turret")+tankMode;
+  if(bk!==botKey){botKey=bk;buildBot()}
+  bot.position.set(r.x,0,r.y);bot.rotation.y=-r.h;
+  const fwd=r.vx*Math.cos(r.h)+r.vy*Math.sin(r.h),side=-r.vx*Math.sin(r.h)+r.vy*Math.cos(r.h);
+  const ease=v=>Math.tanh(v/9)*9*dt; // radians this frame
+  wheels.forEach(q=>{
+    const t=driveType();
+    if(t==="swerve"){if(Math.hypot(fwd,side)>2)q.w.rotation.y=-Math.atan2(side,fwd);q.spin.rotation.z-=ease(Math.hypot(fwd,side)/2.3)}
+    else q.spin.rotation.z-=ease((fwd+(t==="tank"?0:-q.sx*q.sz*side)-q.sz*r.w*13)/2.3);
+  });
+  turretGrp.rotation.y=-st.tur;
+  roller.rotation.y-=st.held.length<3?dt*7:0;fly.rotation.z-=st.spin*dt*11;
+  heldMeshes.forEach((m,i)=>{m.visible=i<st.held.length;if(m.visible)m.material=ballMat[st.held[i]]});
+
+  if(obShown!==st.motif){obShown=st.motif;paintObelisk(st.motif)}
+  for(const a in gates){const open=a===st.al&&st.gateT>0;gates[a].rotation.z+=((open?(a==="blue"?1:-1)*1.45:0)-gates[a].rotation.z)*Math.min(1,dt*14)}
+  const gp=gatePt(st.al);guide.position.set(gp.x,.15,gp.y);guide.material.color.set(nearGate()?0x5dff8a:0xffffff);
+
+  let n=0;
+  const put=(c,x,y,z,rx=0,rz=0)=>{const m=pool[n]||(pool[n]=mesh(ballGeo,ballMat[c],0,0,0));n++;m.visible=true;m.material=ballMat[c];m.position.set(x,y,z);m.rotation.set(rx,0,rz)};
+  st.balls.forEach(b=>put(b.c,b.x,R,b.y,b.y/R,-b.x/R));
+  st.shots.forEach(s=>put(s.c,s.x,s.z,s.y,s.y/R,-s.x/R));
+  const rx=st.al==="blue"?3.2:140.8,ry=z=>8.6+R+(51.5-z)*0.224;
+  st.ramp.forEach((c,i)=>{const z=st.rz[i]??72-i*5;put(c,rx,ry(z),z,z/R)});
+  st.over.forEach(o=>put(o.c,rx,ry(o.z)+2*R-0.6,o.z,o.z/R));
+  for(;n<pool.length;n++)pool[n].visible=false;
+  gl.render(scene,camera);
+}
+
+const dots=a=>a.length?[...a].map(c=>`<span class="dot" style="background:${COL[c]}" title="${c==="P"?"purple":"green"}">​</span>`).join(""):"–";
+let hudKey="";
+function hud(){
+  const sec=st.phase==="free"?Math.floor(st.up):Math.ceil(st.t),key=JSON.stringify([st.paused,st.mode,st.phase,sec,st.pts,st.held,st.ramp,st.motif]);
+    if(key===hudKey)return;hudKey=key;
+  $("phase").textContent={auto:"Auto",switch:"Switch",teleop:"Teleop",over:"Final",free:"Free drive"}[st.phase];
+  const time=Math.floor(sec/60)+":"+String(sec%60).padStart(2,"0");
+  $("clock").textContent=$("bigclock").textContent=time;
+  $("bigphase").textContent=st.paused?"Paused":$("phase").textContent;
+  $("timer").className=st.phase==="teleop"&&sec<=10?"last":st.phase==="teleop"&&sec<=20?"end":"";
+  $("score").textContent=total();
+  $("motif").innerHTML=dots(st.motif);$("held").innerHTML=dots(st.held);
+  $("ramp").innerHTML=dots(st.ramp)+" "+st.ramp.length+"/9";
+  $("break").innerHTML=Object.entries(st.pts).map(([k,v])=>`<div class="row"><span>${k}</span><b>${v}</b></div>`).join("");
+}
+
+addEventListener("keydown",e=>{
+  if(["Space","ArrowLeft","ArrowRight","ArrowUp","ArrowDown"].includes(e.code))e.preventDefault();
+  if(e.target.matches?.("input:not([type=checkbox]):not([type=range])"))return;
+  if(e.code==="KeyB"&&!e.repeat)butterfly();
+  if(e.code==="KeyP"&&!e.repeat)togglePause();
+  if(e.code==="KeyQ"&&!e.repeat)cycle();
+  if(e.code==="KeyC"&&!e.repeat){const c=$("cam");c.selectedIndex=(c.selectedIndex+1)%3}
+  keys[e.code]=true;
+});
+addEventListener("keyup",e=>{keys[e.code]=false});
+addEventListener("blur",()=>{for(const k in keys)keys[k]=false});
+for(const el of document.querySelectorAll("input[type=checkbox],input[type=range]"))el.addEventListener("pointerup",()=>el.blur());
+const go=m=>{reset(m);hudKey="";document.activeElement.blur()};
+$("start").onclick=()=>go("match");
+$("tele").onclick=()=>go("tele");
+$("pause").onclick=e=>{togglePause();e.target.blur()};
+$("free").onclick=()=>go("free");
+$("al").onchange=()=>go("free");
+for(const id of["cam","dt","intake"])$(id).addEventListener("change",e=>e.target.blur());
+const IDS=["da","move","al","cam","name","num","color","dt","len","wid","mass","rpm","trpm","intake","fly","turret","auto","sort","ai","fc","aim"];
+const ROBOT=IDS.filter(i=>i!=="al"&&i!=="cam"),isBox=id=>$(id).type==="checkbox";
+const save=()=>Object.fromEntries(IDS.map(i=>[i,isBox(i)?on(i):$(i).value]));
+const DEFAULTS=save();
+const load=d=>{for(const i of IDS)if(d&&d[i]!==undefined){if(isBox(i))$(i).checked=!!d[i];else $(i).value=d[i]}};
+function applySpec(){
+  $("wid").min=$("dt").value==="swerve"?13.5:10;
+  if(num("wid")<+$("wid").min)$("wid").value=$("wid").min;
+  HL=num("len")/2;HW=num("wid")/2;
+  if($("dt").value!=="butterfly")tankMode=false;
+  $("trow").hidden=$("dt").value!=="butterfly";
+  for(const el of document.querySelectorAll("input[type=range]"))el.nextElementSibling.textContent=el.value;
+  try{localStorage.setItem("drivelab",JSON.stringify(save()))}catch{}
+}
+for(const i of IDS){$(i).addEventListener("input",applySpec);$(i).addEventListener("change",applySpec)}
+$("defaults").onclick=()=>{load(Object.fromEntries(ROBOT.map(i=>[i,DEFAULTS[i]])));applySpec()};
+window.claude?.hot?.snapshot?.(save);
+const boot=d=>{let kept;try{kept=JSON.parse(localStorage.getItem("drivelab"))}catch{}
+const saved=d?.al?d:kept;if(saved?.color==="#2b2f36")delete saved.color;load(saved);applySpec();
+reset("free");say("Free drive. Press Start match when ready.");requestAnimationFrame(frame)};
+function frame(now){
+  const dt=Math.min(0.033,(now-last)/1000);last=now;
+  step(dt);draw(dt);hud();requestAnimationFrame(frame);
+}
+window.claude?.hot?.ready?window.claude.hot.ready(boot):boot(window.claude?.hot?.data??{});
+</script></body></html>
